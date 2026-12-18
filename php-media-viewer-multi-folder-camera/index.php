@@ -44,7 +44,19 @@ $folders = array_filter(scandir($baseDir), fn($f) => is_dir("$baseDir/$f") && $f
 $selected = basename($_GET['folder'] ?? $folders[0] ?? '');
 $isValid = in_array($selected, $folders);
 $mediaBase = $isValid ? "$baseDir/$selected" : '';
-$files = $isValid ? array_values(array_filter(scandir($mediaBase), fn($f) => !is_dir("$mediaBase/$f") && preg_match('/\.(jpg|jpeg|png|gif|mp4|webm)$/i', $f))) : [];
+
+$files = [];
+if ($isValid) {
+    $raw = scandir($mediaBase);
+    $filtered = array_filter($raw, fn($f) => !is_dir("$mediaBase/$f") && preg_match('/\.(jpg|jpeg|png|gif|mp4|webm)$/i', $f));
+    $fileTimes = [];
+    foreach ($filtered as $f) {
+        $mt = @filemtime("$mediaBase/$f");
+        $fileTimes[$f] = ($mt === false) ? 0 : $mt;
+    }
+    arsort($fileTimes); // latest modified first
+    $files = array_keys($fileTimes);
+}
 
 if (isset($_GET['ajax'])) {
     header('Content-Type: application/json');
@@ -114,6 +126,7 @@ select, button {
   width: 100%;
   height: auto;
   object-fit: contain;
+  display: block;
 }
 .item .title {
   text-align: center;
@@ -137,6 +150,7 @@ select, button {
   max-height: 80vh;
   max-width: 90%;
   object-fit: contain;
+  display: block;
 }
 .swiper-slide .title {
   margin-top: 10px;
@@ -170,6 +184,7 @@ select, button {
   max-width:100%;
   max-height:90vh;
   object-fit:contain;
+  display: block;
 }
 #closeBtn, #prevBtn, #nextBtn {
   position:absolute;
@@ -244,10 +259,23 @@ document.getElementById('themeBtn').onclick = () => {
   localStorage.setItem('theme', document.body.classList.contains('dark') ? 'dark' : 'light');
 };
 
+function handleMediaError(el) {
+  el.onerror = null;
+  el.style.display = 'none';
+  const title = el.parentElement.querySelector('.title');
+  if (title) title.textContent += ' ⚠️';
+}
+
 function renderItem(f, carousel=false){
-  let isVideo = /\.(mp4|webm)$/i.test(f);
-  let el = `<div class="item" data-src="${f}" data-type="${isVideo?'video':'image'}">
-    ${isVideo ? `<video src="${f}" muted></video>` : `<img src="${f}">`}
+  const isVideo = /\.(mp4|webm)$/i.test(f);
+  let mediaHTML;
+  if (isVideo) {
+    mediaHTML = `<video src="${f}" muted playsinline preload="metadata" onerror="handleMediaError(this)"></video>`;
+  } else {
+    mediaHTML = `<img src="${f}" loading="lazy" decoding="async" onerror="handleMediaError(this)">`;
+  }
+  const el = `<div class="item" data-src="${f}" data-type="${isVideo?'video':'image'}">
+    ${mediaHTML}
     <div class="title">${f.split('/').pop()}</div>
   </div>`;
   return carousel ? `<div class="swiper-slide">${el}</div>` : el;
@@ -255,7 +283,7 @@ function renderItem(f, carousel=false){
 
 async function loadAll(){
   loader.style.display = 'block';
-  const res = await fetch(`?ajax=1&folder=${folder}`);
+  const res = await fetch(`?ajax=1&folder=${encodeURIComponent(folder)}`);
   const data = await res.json();
   container.innerHTML = data.map(f => renderItem(f)).join('');
   loader.style.display = 'none';
@@ -265,7 +293,7 @@ async function loadAll(){
 
 async function buildCarousel(){
   loader.style.display = 'block';
-  const res = await fetch(`?ajax=1&folder=${folder}`);
+  const res = await fetch(`?ajax=1&folder=${encodeURIComponent(folder)}`);
   const data = await res.json();
   container.innerHTML = `
     <div class="swiper">
@@ -327,8 +355,8 @@ function openLightbox(index){
   const type = el.dataset.type;
   lightbox.classList.add('active');
   lightboxContent.innerHTML = type==='video'
-    ? `<video src="${src}" controls autoplay></video>`
-    : `<img src="${src}">`;
+    ? `<video src="${src}" controls autoplay playsinline></video>`
+    : `<img src="${src}" loading="lazy" decoding="async">`;
 }
 function closeLightbox(){ lightbox.classList.remove('active'); lightboxContent.innerHTML=''; }
 function nextItem(){ if(currentIndex<items.length-1) openLightbox(currentIndex+1); }
